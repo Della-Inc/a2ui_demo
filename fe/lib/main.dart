@@ -1,9 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 import 'package:genui_a2ui/genui_a2ui.dart';
+import 'package:genui_a2ui/src/a2a/a2a.dart' as a2a;
+import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
 import 'catalog/app_catalog.dart';
+
+const String _serverBase = 'http://localhost:10002';
 
 void main() {
   Logger.root.level = Level.INFO;
@@ -32,13 +38,192 @@ class App extends StatelessWidget {
         brightness: Brightness.light,
         useMaterial3: true,
       ),
-      home: const ChatScreen(),
+      home: const SignInScreen(),
     );
   }
 }
 
+// ---------------------------------------------------------------------------
+// Sign-in screen
+// ---------------------------------------------------------------------------
+
+class SignInScreen extends StatefulWidget {
+  const SignInScreen({super.key});
+
+  @override
+  State<SignInScreen> createState() => _SignInScreenState();
+}
+
+class _SignInScreenState extends State<SignInScreen> {
+  final _usernameController = TextEditingController(text: 'demo');
+  final _passwordController = TextEditingController(text: 'demo');
+  final _formKey = GlobalKey<FormState>();
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _signIn() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final response = await http.post(
+        Uri.parse('$_serverBase/auth/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'username': _usernameController.text.trim(),
+          'password': _passwordController.text,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final token = data['token'] as String;
+        final username = data['username'] as String;
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => ChatScreen(token: token, username: username),
+          ),
+        );
+      } else {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        setState(() => _error = data['error'] as String? ?? 'Login failed.');
+      }
+    } catch (e) {
+      setState(() => _error = 'Connection error: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.smart_toy_outlined,
+                    size: 72,
+                    color: colorScheme.primary,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Task Assistant',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Sign in to continue',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  TextFormField(
+                    controller: _usernameController,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Username',
+                      prefixIcon: const Icon(Icons.person_outline),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _passwordController,
+                    obscureText: true,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _signIn(),
+                    decoration: InputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    validator: (v) =>
+                        (v == null || v.isEmpty) ? 'Required' : null,
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      _error!,
+                      style: TextStyle(color: colorScheme.error),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton(
+                      onPressed: _loading ? null : _signIn,
+                      child: _loading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Sign In'),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Demo accounts: admin/admin, demo/demo',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant.withAlpha(150),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chat screen (receives auth token)
+// ---------------------------------------------------------------------------
+
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  const ChatScreen({super.key, required this.token, required this.username});
+
+  final String token;
+  final String username;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -63,8 +248,27 @@ class _ChatScreenState extends State<ChatScreen> {
   void _init() {
     _processor = A2uiMessageProcessor(catalogs: [appCatalog]);
 
+    final serverUrl = Uri.parse(_serverBase);
+    final log = Logger('a2a');
+
+    final transport = a2a.SseTransport(
+      url: serverUrl.toString(),
+      log: log,
+      authHeaders: {
+        'Authorization': 'Bearer ${widget.token}',
+        'X-A2A-Extensions': a2uiExtensionUri.toString(),
+      },
+    );
+
+    final client = a2a.A2AClient(
+      url: serverUrl.toString(),
+      log: log,
+      transport: transport,
+    );
+
     _contentGenerator = A2uiContentGenerator(
-      serverUrl: Uri.parse('http://localhost:10002'),
+      serverUrl: serverUrl,
+      connector: A2uiAgentConnector(url: serverUrl, client: client),
     );
 
     _conversation = GenUiConversation(
@@ -110,6 +314,12 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {});
   }
 
+  void _signOut() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => const SignInScreen()),
+    );
+  }
+
   @override
   void dispose() {
     _conversation.dispose();
@@ -129,6 +339,16 @@ class _ChatScreenState extends State<ChatScreen> {
         centerTitle: true,
         backgroundColor: colorScheme.surface,
         surfaceTintColor: colorScheme.surfaceTint,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: TextButton.icon(
+              onPressed: _signOut,
+              icon: const Icon(Icons.logout, size: 18),
+              label: Text(widget.username),
+            ),
+          ),
+        ],
       ),
       body: _initialized
           ? Column(

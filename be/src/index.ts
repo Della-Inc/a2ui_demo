@@ -8,7 +8,6 @@ import {
 import {
   agentCardHandler,
   jsonRpcHandler,
-  UserBuilder,
 } from '@a2a-js/sdk/server/express';
 import { AgentCard, AGENT_CARD_PATH } from '@a2a-js/sdk';
 import { TaskAgent } from './agent.js';
@@ -19,6 +18,7 @@ import {
   RedisSessionStore,
   InMemorySessionStore,
 } from './redisStore.js';
+import { createAuthRouter, jwtUserBuilder } from './auth.js';
 
 async function main() {
   const host = process.env['HOST'] ?? 'localhost';
@@ -48,6 +48,14 @@ async function main() {
         },
       ],
     },
+    securitySchemes: {
+      bearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+      },
+    },
+    security: [{ bearerAuth: [] }],
     skills: [
       {
         id: 'task_assistant',
@@ -101,6 +109,8 @@ async function main() {
     }),
   );
 
+  app.use(createAuthRouter());
+
   app.use(
     `/${AGENT_CARD_PATH}`,
     agentCardHandler({ agentCardProvider: requestHandler }),
@@ -110,7 +120,7 @@ async function main() {
     agentCardHandler({ agentCardProvider: requestHandler }),
   );
 
-  app.use('/', jsonRpcHandler({ requestHandler, userBuilder: UserBuilder.noAuthentication }));
+  app.use('/', jsonRpcHandler({ requestHandler, userBuilder: jwtUserBuilder }));
 
   app.listen(port, host, () => {
     console.info(`Task Assistant server running at http://${host}:${port}`);
